@@ -1,0 +1,255 @@
+# Medihome — full stack for local development and demos.
+#
+#   cp .env.example .env
+#   docker compose up -d --build                         # app + infrastructure
+#   docker compose --profile observability up -d         # + Prometheus, Grafana, Jaeger
+#   docker compose --profile ai up -d                    # + Ollama local AI model
+#
+# Host ports are configurable in .env (e.g. GATEWAY_PORT=4100 if 4000 is taken).
+name: medihome
+
+x-node-service: &node-service
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  depends_on:
+    mongo: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  networks: [backend]
+
+x-env: &common-env
+  TZ: ${TZ:-Asia/Kolkata}
+  NODE_ENV: production
+  REDIS_URL: redis://redis:6379
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-medihome}:${RABBITMQ_PASSWORD:-medihome}@rabbitmq:5672
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  AUTH_SERVICE_URL: http://auth-service:4001
+  HOSPITAL_SERVICE_URL: http://hospital-service:4002
+  PATIENT_SERVICE_URL: http://patient-service:4003
+  CLINICAL_SERVICE_URL: http://clinical-service:4004
+  PHARMACY_SERVICE_URL: http://pharmacy-service:4005
+  BILLING_SERVICE_URL: http://billing-service:4006
+  NOTIFICATION_SERVICE_URL: http://notification-service:4007
+  CAREGIVER_SERVICE_URL: http://caregiver-service:4008
+  DOCUMENT_SERVICE_URL: http://document-service:4009
+  IPD_SERVICE_URL: http://ipd-service:4010
+  AI_SERVICE_URL: http://ai-service:4011
+  AUDIT_SERVICE_URL: http://audit-service:4012
+
+services:
+  # ---------------------------------------------------------------- infrastructure
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-medihome}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-medihome}
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    ports: ["${RABBITMQ_UI_PORT:-15672}:15672"]   # management UI
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    networks: [backend]
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-medihome}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-medihome-secret}
+    volumes: [minio-data:/data]
+    ports: ["${MINIO_CONSOLE_PORT:-9001}:9001"]   # MinIO console
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports: ["${MAILPIT_UI_PORT:-8025}:8025"]       # every email the app sends shows up here
+    networks: [backend]
+
+  # ---------------------------------------------------------------- microservices
+  gateway:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/gateway:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: gateway } }
+    environment: { <<: *common-env, PORT: 4000 }
+    depends_on:
+      redis: { condition: service_healthy }
+      auth-service: { condition: service_started }
+    ports: ["${GATEWAY_PORT:-4000}:4000"]
+    networks: [backend, frontend]
+
+  auth-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/auth-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: auth-service } }
+    environment: { <<: *common-env, PORT: 4001, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_auth" }
+
+  hospital-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/hospital-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: hospital-service } }
+    environment: { <<: *common-env, PORT: 4002, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_hospital" }
+
+  patient-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/patient-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: patient-service } }
+    environment: { <<: *common-env, PORT: 4003, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_patient" }
+
+  clinical-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/clinical-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: clinical-service } }
+    environment: { <<: *common-env, PORT: 4004, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_clinical" }
+
+  pharmacy-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/pharmacy-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: pharmacy-service } }
+    environment: { <<: *common-env, PORT: 4005, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_pharmacy" }
+
+  billing-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/billing-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: billing-service } }
+    environment: { <<: *common-env, PORT: 4006, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_billing" }
+
+  notification-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/notification-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: notification-service } }
+    environment:
+      <<: *common-env
+      PORT: 4007
+      MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_notification"
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+
+  caregiver-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/caregiver-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: caregiver-service } }
+    environment: { <<: *common-env, PORT: 4008, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_caregiver" }
+
+  document-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/document-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: document-service } }
+    environment: { <<: *common-env, PORT: 4009, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_document", MINIO_ENDPOINT: minio, MINIO_PORT: 9000 }
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  ipd-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/ipd-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: ipd-service } }
+    environment: { <<: *common-env, PORT: 4010, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_ipd" }
+
+  ai-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/ai-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: ai-service } }
+    environment: { <<: *common-env, PORT: 4011, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_ai", OLLAMA_URL: "http://ollama:11434" }
+
+  audit-service:
+    <<: *node-service
+    image: ${IMAGE_PREFIX:-medihome}/audit-service:${IMAGE_TAG:-local}
+    build: { context: ./services, args: { SERVICE: audit-service } }
+    environment: { <<: *common-env, PORT: 4012, MONGO_URI: "${MONGO_BASE_URL:-mongodb://mongo:27017}/medihome_audit" }
+
+  # ---------------------------------------------------------------- web app
+  frontend:
+    image: ${IMAGE_PREFIX:-medihome}/frontend:${IMAGE_TAG:-local}
+    build:
+      context: ./frontend
+      args:
+        GATEWAY_URL: http://gateway:4000
+    environment:
+      GATEWAY_URL: http://gateway:4000   # used at runtime by server-rendered pages (e.g. /verify)
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports: ["${FRONTEND_PORT:-3000}:3000"]
+    networks: [frontend]
+
+  # ---------------------------------------------------------------- optional: observability
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: [observability]
+    volumes: [./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+    networks: [backend]
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["${GRAFANA_PORT:-3001}:3000"]
+    networks: [backend]
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    profiles: [observability]
+    environment: { COLLECTOR_OTLP_ENABLED: "true" }
+    ports: ["${JAEGER_PORT:-16686}:16686"]
+    networks: [backend]
+
+  # ---------------------------------------------------------------- optional: local AI model (free)
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [ai]
+    volumes: [ollama-data:/root/.ollama]
+    networks: [backend]
+
+networks:
+  backend:
+  frontend:
+
+volumes:
+  mongo-data:
+  redis-data:
+  rabbitmq-data:
+  minio-data:
+  ollama-data:

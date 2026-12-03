@@ -1,0 +1,39 @@
+# One-click promotion: opens a pull request dev -> qas, or qas -> prod.
+# Merging that PR runs CI on the target branch, which then deploys that environment.
+name: Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      route:
+        description: What to promote
+        type: choice
+        options: ['dev -> qas', 'qas -> prod']
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Open the promotion pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ROUTE: ${{ github.event.inputs.route }}
+        run: |
+          FROM="${ROUTE%% ->*}"; TO="${ROUTE##*-> }"
+          git fetch origin "$FROM" "$TO"
+          COUNT=$(git rev-list --count "origin/$TO..origin/$FROM")
+          if [ "$COUNT" = "0" ]; then echo "### $TO already has everything from $FROM" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          EXISTING=$(gh pr list --base "$TO" --head "$FROM" --state open --json url --jq '.[0].url')
+          if [ -n "$EXISTING" ]; then echo "### Promotion PR already open: $EXISTING" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          BODY=$(printf "Promotes %s commit(s) from **%s** to **%s**.\n\n%s\n\nMerge after CI is green%s." \
+            "$COUNT" "$FROM" "$TO" "$(git log --oneline "origin/$TO..origin/$FROM" | head -50 | sed 's/^/- /')" \
+            "$([ "$TO" = prod ] && echo ' and QA has signed off')")
+          URL=$(gh pr create --base "$TO" --head "$FROM" --title "Promote $FROM → $TO" --body "$BODY")
+          echo "### Opened $URL" >> "$GITHUB_STEP_SUMMARY"

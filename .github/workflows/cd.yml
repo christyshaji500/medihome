@@ -1,0 +1,95 @@
+# Continuous deployment: runs after CI succeeds on dev, qas or prod.
+#
+#   dev  branch -> "dev" environment         (automatic)
+#   qas  branch -> "qas" environment         (automatic)
+#   prod branch -> "production" environment  (add "Required reviewers" in Settings > Environments
+#                                             so a person must approve before it goes live)
+#
+# Hosting is not chosen yet, so deployment is OPTIONAL. If the environment has the secrets
+#   DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY  (and optionally DEPLOY_PATH)
+# the job SSHes into that server and runs `docker compose pull && up -d` with the new images.
+# Without them, the job just records which images would be deployed and finishes green.
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [dev, qas, prod]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to (re)deploy
+        type: choice
+        options: [dev, qas, prod]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ${{ (github.event.inputs.environment || github.event.workflow_run.head_branch) == 'prod' && 'production' || (github.event.inputs.environment || github.event.workflow_run.head_branch) }}
+    concurrency:
+      group: deploy-${{ github.event.inputs.environment || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    env:
+      BRANCH: ${{ github.event.inputs.environment || github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      HAS_SERVER: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ env.SHA }}' }
+      - name: Work out the image tag
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          echo "IMAGE_PREFIX=ghcr.io/${OWNER,,}/medihome" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$BRANCH-${SHA::7}" >> "$GITHUB_ENV"
+
+      - name: No server configured — record what would be deployed
+        if: env.HAS_SERVER != 'true'
+        run: |
+          {
+            echo "### $BRANCH: nothing deployed (no server configured yet)"
+            echo "Images ready in GHCR: \`$IMAGE_PREFIX/<service>:$IMAGE_TAG\`"
+            echo ""
+            echo "To deploy automatically, add DEPLOY_HOST, DEPLOY_USER and DEPLOY_SSH_KEY secrets to the"
+            echo "**$BRANCH** environment (Settings → Environments). See docs/10-cicd.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Copy compose files to the server
+        if: env.HAS_SERVER == 'true'
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          source: docker-compose.yml,docker-compose.prod.yml,infra
+          target: ${{ secrets.DEPLOY_PATH || '~/medihome' }}
+
+      - name: Pull new images and restart
+        if: env.HAS_SERVER == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: IMAGE_PREFIX,IMAGE_TAG
+          script: |
+            set -e
+            cd ${{ secrets.DEPLOY_PATH || '~/medihome' }}
+            test -f .env || { echo "Create .env on the server first (see deploy/env/)"; exit 1; }
+            export IMAGE_PREFIX IMAGE_TAG
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
+            docker image prune -f
+            for i in $(seq 1 30); do curl -fs http://localhost:${GATEWAY_PORT:-4000}/api/health && exit 0; sleep 5; done
+            echo "Health check failed"; exit 1
+
+      - name: Summary
+        if: env.HAS_SERVER == 'true'
+        run: echo "### Deployed \`$IMAGE_TAG\` to **$BRANCH**" >> "$GITHUB_STEP_SUMMARY"

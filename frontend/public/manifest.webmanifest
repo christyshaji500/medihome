@@ -1,0 +1,13 @@
+{
+  "name": "Medihome",
+  "short_name": "Medihome",
+  "description": "Hospital management and home-care caregiver app",
+  "start_url": "/caregiver",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F2F5F3",
+  "theme_color": "#0F2A2E",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

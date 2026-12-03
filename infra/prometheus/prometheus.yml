@@ -1,0 +1,21 @@
+# Scrapes /metrics from every Medihome service every 15 s.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: medihome
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - gateway:4000
+          - auth-service:4001
+          - hospital-service:4002
+          - patient-service:4003
+          - clinical-service:4004
+          - pharmacy-service:4005
+          - billing-service:4006
+          - notification-service:4007
+          - caregiver-service:4008
+          - document-service:4009
+          - ipd-service:4010
+          - ai-service:4011
+          - audit-service:4012

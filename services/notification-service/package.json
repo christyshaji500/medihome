@@ -1,0 +1,18 @@
+{
+  "name": "medihome-notification-service",
+  "version": "2.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "jest --passWithNoTests"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mongoose": "^8.9.5",
+    "socket.io": "^4.8.1",
+    "nodemailer": "^6.9.16",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

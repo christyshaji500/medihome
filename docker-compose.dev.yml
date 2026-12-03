@@ -1,0 +1,14 @@
+# Local development override: publishes infrastructure ports on your machine so services
+# started with `npm run dev` (outside Docker) can reach them.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mongo redis rabbitmq minio mailpit
+services:
+  mongo:
+    ports: ["27017:27017"]
+  redis:
+    ports: ["6379:6379"]
+  rabbitmq:
+    ports: ["5672:5672", "15672:15672"]
+  minio:
+    ports: ["9000:9000", "9001:9001"]
+  mailpit:
+    ports: ["1025:1025", "8025:8025"]

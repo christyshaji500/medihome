@@ -1,0 +1,36 @@
+# Production / server override. Used by the CD workflow on a server:
+#
+#   export IMAGE_PREFIX=ghcr.io/<owner>/medihome IMAGE_TAG=prod-abc1234
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Differences from local:
+#  - images are pulled from GitHub Container Registry instead of being built
+#  - admin UIs (RabbitMQ, MinIO console, Mailpit) are NOT published on the host
+#  - everything restarts automatically after a reboot
+# Put a reverse proxy with HTTPS (Caddy / Nginx / Cloudflare Tunnel) in front of port 3000.
+x-pull: &pull
+  pull_policy: always
+  restart: always
+
+services:
+  rabbitmq: { ports: !reset [], restart: always }
+  minio: { ports: !reset [], restart: always }
+  mailpit: { ports: !reset [], restart: always }
+  mongo: { restart: always }
+  redis: { restart: always }
+
+  gateway: *pull
+  auth-service: *pull
+  hospital-service: *pull
+  patient-service: *pull
+  clinical-service: *pull
+  pharmacy-service: *pull
+  billing-service: *pull
+  notification-service: *pull
+  caregiver-service: *pull
+  document-service: *pull
+  ipd-service: *pull
+  ai-service: *pull
+  audit-service: *pull
+  frontend: *pull

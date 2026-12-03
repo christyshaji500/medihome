@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: medihome
+    folder: Medihome
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

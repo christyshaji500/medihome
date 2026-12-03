@@ -1,0 +1,36 @@
+{
+  "name": "medihome-services",
+  "version": "2.0.0",
+  "private": true,
+  "workspaces": [
+    "common",
+    "gateway",
+    "auth-service",
+    "hospital-service",
+    "patient-service",
+    "clinical-service",
+    "pharmacy-service",
+    "billing-service",
+    "notification-service",
+    "caregiver-service",
+    "ipd-service",
+    "document-service",
+    "ai-service",
+    "audit-service"
+  ],
+  "scripts": {
+    "dev": "concurrently -n gw,auth,hosp,pat,clin,phar,bill,notif,care,ipd,docs,ai,audit \"npm run dev -w gateway\" \"npm run dev -w auth-service\" \"npm run dev -w hospital-service\" \"npm run dev -w patient-service\" \"npm run dev -w clinical-service\" \"npm run dev -w pharmacy-service\" \"npm run dev -w billing-service\" \"npm run dev -w notification-service\" \"npm run dev -w caregiver-service\" \"npm run dev -w ipd-service\" \"npm run dev -w document-service\" \"npm run dev -w ai-service\" \"npm run dev -w audit-service\"",
+    "test": "jest",
+    "test:unit": "jest --selectProjects unit",
+    "test:integration": "jest --selectProjects integration --runInBand",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0",
+    "eslint": "^9.17.0",
+    "@eslint/js": "^9.17.0",
+    "globals": "^15.14.0"
+  }
+}
